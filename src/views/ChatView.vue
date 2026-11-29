@@ -1662,6 +1662,15 @@ onMounted(() => {
   max-width: 100%;
   border-radius: 6px;
 }
+.msg-text.markdown-body :deep(.katex-display) {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-block: 4px;
+}
+.msg-text.markdown-body :deep(.katex-display > .katex) {
+  width: max-content;
+  min-width: 100%;
+}
 
 /* ---------- 审批卡 ---------- */
 .approval-card {
