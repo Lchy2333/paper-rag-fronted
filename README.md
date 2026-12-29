@@ -1,12 +1,17 @@
 # paper-rag-fronted
 
-论文 RAG 助手的**前端页面**。对接 `paper-rag-agent`（Agent 编排层）与 `paper-rag-backend`（RAG 能力层）两个后端服务。
+简体中文 · [English](README.en.md)
 
-技术栈：**Vue 3 + Vite + TypeScript + Element Plus**（Vue Router 4 / Axios）。
+PaperRAG Web 应用，提供账号登录、论文库管理和带引用的流式对话。使用 Vue 3、Vite、TypeScript、Element Plus、Vue Router 和 Axios。浏览器通过 Agent 访问业务 API。
 
-> **生产部署**：已容器化（`Dockerfile`：Node 构建 dist → Nginx 托管 + 反代 `/api`、`/health` 到 agent）。
-> 完整编排在 [paper-rag-deploy](https://github.com/Lchy2333/paper-rag-deploy) 仓，`docker compose up -d --build` 一键拉起。
-> BFF 改造后前端零直连 RAG，Nginx 只认 agent 一个上游，无 `/rag` 反代规则。
+## 关联仓库
+
+| 仓库 | 职责 |
+| --- | --- |
+| [paper-rag-agent](https://github.com/Lchy2333/paper-rag-agent) | Agent 网关、对话编排与用户认证 |
+| [paper-rag-backend](https://github.com/Lchy2333/paper-rag-backend) | PDF 摄入与混合检索 |
+| [paper-rag-deploy](https://github.com/Lchy2333/paper-rag-deploy) | Docker Compose 编排与发布脚本 |
+| [paper-rag-mcp](https://github.com/Lchy2333/paper-rag-mcp) | 通过 MCP 提供论文库工具 |
 
 ## 页面
 
@@ -35,16 +40,15 @@
 
 ## 快速开始
 
+使用 Node.js 22.12 或更高版本的受支持 LTS 版本。先启动 Agent，并按 Agent 文档配置数据库、模型和 RAG 后端。
+
 ```bash
-# 1. 安装依赖
-npm install
-
-# 2. 配置环境（复制 .env.example → .env，按需修改）
-copy .env.example .env
-
-# 3. 启动开发服务器（默认 5173，自动代理到 8001 / 8080）
+npm ci
+cp .env.example .env
 npm run dev
 ```
+
+Windows PowerShell 用 `Copy-Item .env.example .env` 复制模板。启动后打开 `http://localhost:5173`。
 
 ## 环境变量（.env）
 
@@ -67,10 +71,10 @@ npm run preview  # 预览生产构建
 ```
 src/
 ├── api/
-│   ├── client.ts     # Axios 实例（Agent / RAG）+ 统一错误处理 + 凭证注入拦截器
+│   ├── client.ts     # Axios 客户端、错误处理和 JWT 注入
 │   ├── authState.ts  # 认证状态（token / user 响应式 + localStorage 持久化）
 │   ├── agent.ts      # Agent 全部接口：auth / chat / approve / threads / health
-│   ├── rag.ts        # RAG 全部接口：health / documents CRUD / rechunk / search / connections / ask
+│   ├── rag.ts        # 经 Agent 转发的文档管理 API
 │   ├── types.ts      # Agent 侧类型
 │   └── ragTypes.ts   # RAG 侧类型
 ├── layouts/
@@ -96,6 +100,7 @@ src/
 | `POST /api/chat/cancel` | `cancelChat()`（**停止生成**，与停止按钮/AbortController 配合） |
 | `POST /api/approve` | `approveOperation()` |
 | `GET /api/threads` | `listThreads()` |
+| `GET /api/threads/:id/messages` | `getThreadMessages()`（从服务端读取消息） |
 | `GET /api/threads/:id/usage` | `getThreadUsage()`（切换会话时恢复用量 + 上下文环） |
 | `PATCH /api/threads/:id` | `updateThread()` |
 | `DELETE /api/threads/:id` | `deleteThread()` |
@@ -118,6 +123,10 @@ src/
 - **流式输出 ✅ 已接入（2026-10）**：对话页走 `/api/chat/stream`（`fetch` + `ReadableStream` 逐事件解析）——阶段进度行（进行中闪烁点 / 完成变绿色对号）+ 逐字打字机 + 红色停止按钮（`/api/chat/cancel` + 3s 兜底 abort）。已修复两个关键坑：① `pushMessage` 必须返回 Vue 响应式代理（否则流式回调改原始对象不触发重绘，内容一次性出现）；② `nginx.conf` `/api/` 需关 `proxy_buffering`（否则 SSE 被缓冲、失去逐字效果）。
 - **Token 用量展示 ✅ 已接入（2026-10）**：消费 `event: usage`——每条回复下方显示"本次消耗 X tokens · N 次模型调用"（`query_total` / `calls`），底部输入栏右侧显示"本会话已用 X tokens"（`session_total`，流式中逐轮增长）。切换会话时以服务端 `GET /api/threads/:id/usage` 为准恢复（`query_usage` 表累计）。
 - **上下文占用指示器 ✅ 已接入（2026-10）**：底部输入栏右侧的 16px 环形进度 + 百分比（`ctx-meter`），数据来自 `event: usage` 的 `context_ratio`（= `context_used` 最近一轮 input / `context_budget` 输入预算）。配色三档：<60% 常规主色 / 60–85% `--prf-warning` / >85% `--prf-danger`；悬停 `title` 显示 `已用 / 预算（输入预算口径，模型窗口 X）`。`context_ratio` 为 `null`（未调用模型或预算未知）时不渲染；切换会话时调 `GET /api/threads/:id/usage` 恢复（`last_input_tokens` 水位已落库，带 `currentSessionId` 竞态守卫，拉取失败则保持隐藏、等下一次 usage 事件覆盖）；新建会话复位。
-- Agent 未提供"读取会话历史消息"的端点：切换会话时消息内容取本地缓存（`localStorage`），换浏览器/清缓存后仅显示"服务端续接"提示，但继续提问仍会正确续接服务端上下文。
+- 切换会话时先展示本地缓存，同时读取服务端消息并在成功后更新界面。请求失败时保留缓存并显示错误。
 - 文档删除已改为经 Agent 转发 + `audit_logs` 留痕（前端确认框 + Agent 审计）；Chat 场景删除仍走 Agent 的 HITL 审批。
 - `/api/v1/ask` 为 RAG 内部测试接口（仅管理员、全局检索），前端不暴露、也不经 Agent 转发。
+
+## 生产部署
+
+`Dockerfile` 先执行生产构建，再由 [Nginx 配置](nginx.conf) 托管静态文件并转发 `/api/*` 和 `/health` 至 `agent:8001`。API 代理关闭缓冲，以支持 SSE 实时输出。完整部署见 [paper-rag-deploy](https://github.com/Lchy2333/paper-rag-deploy)。
